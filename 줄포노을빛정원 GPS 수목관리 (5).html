@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>줄포노을빛정원 GPS 수목관리</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+      color: #1f2937;
+      background: #e5e7eb;
+    }
+    body.large-text { font-size: 16px; }
+    body.large-text .text-xs { font-size: 0.875rem !important; }
+    body.large-text .text-\[11px\] { font-size: 0.8125rem !important; }
+    body.large-text .text-\[10px\] { font-size: 0.75rem !important; }
+
+    .map-fullscreen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 62px;
+      z-index: 1;
+    }
+    /* Hide default Leaflet zoom so we use our K-GeoP floating right zoom pill */
+    .leaflet-control-zoom { display: none !important; }
+
+    .float-card {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 3px 12px rgba(15, 23, 42, 0.14);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+    }
+    .fab-btn {
+      width: 52px;
+      min-height: 52px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+    .fab-btn:active { transform: scale(0.95); }
+    .fab-btn.active {
+      background: #1B4332 !important;
+      color: #ffffff !important;
+    }
+    .fab-btn.active svg, .fab-btn.active span { color: #ffffff !important; stroke: #ffffff !important; }
+
+    .nav-btn.active { color: #1B4332; font-weight: 700; }
+    .nav-btn.active svg { stroke: #1B4332; }
+
+    .mode-chip.active {
+      background: #1B4332;
+      color: #ffffff;
+      border-color: #1B4332;
+    }
+
+    .tree-dot {
+      border-radius: 9999px;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42);
+      cursor: pointer;
+    }
+
+    /* Slide-up Bottom Sheet */
+    .bottom-sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 62px;
+      max-height: 70vh;
+      z-index: 600;
+      background: #ffffff;
+      border-top-left-radius: 20px;
+      border-top-right-radius: 20px;
+      box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.18);
+      transform: translateY(110%);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+    }
+    .bottom-sheet.open { transform: translateY(0); }
+    @media (min-width: 768px) {
+      .bottom-sheet {
+        left: 50%;
+        transform: translate(-50%, 110%);
+        width: 560px;
+        max-width: 94vw;
+      }
+      .bottom-sheet.open { transform: translate(-50%, 0); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Full-Screen Map Canvas (Naver Map v3 live or Fallback Preview) -->
+  <div id="map-leaflet" class="map-fullscreen"></div>
+  <div id="map-naver" class="map-fullscreen hidden"></div>
+
+  <!-- TOP FLOATING SEARCH BAR (K-GeoP Style) -->
+  <div class="fixed top-3 left-3 right-3 z-[500] max-w-xl mx-auto">
+    <div class="float-card rounded-2xl flex items-center h-12 px-2 gap-1">
+      <input id="top-search-input" type="text" placeholder="수목명, 학명 또는 관리ID 검색"
+        class="flex-1 min-w-0 bg-transparent px-2.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none">
+      <button id="btn-top-search" type="button" class="flex flex-col items-center justify-center px-2.5 py-1 rounded-xl hover:bg-gray-100 text-[#1D4ED8] transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+        <span class="text-[10px] font-semibold leading-none mt-0.5">검색</span>
+      </button>
+      <div class="w-px h-6 bg-gray-200"></div>
+      <button id="btn-zone-popover" type="button" class="flex flex-col items-center justify-center px-2.5 py-1 rounded-xl hover:bg-gray-100 text-gray-700 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l5.447 2.724A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
+        <span class="text-[10px] font-semibold leading-none mt-0.5">구역선택</span>
+      </button>
+      <button id="btn-layer-popover" type="button" class="flex flex-col items-center justify-center px-2.5 py-1 rounded-xl hover:bg-gray-100 text-gray-700 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+        <span class="text-[10px] font-semibold leading-none mt-0.5">레이어</span>
+      </button>
+    </div>
+
+    <!-- Zone Selector Popover -->
+    <div id="zone-popover" class="hidden float-card rounded-2xl mt-2 p-2.5">
+      <div class="text-[11px] font-bold text-gray-500 px-1.5 mb-1.5">주제정원 구역 선택</div>
+      <div class="grid grid-cols-3 gap-1.5 text-xs">
+        <button type="button" data-zone-pick="all" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-[#1B4332] text-white font-semibold">전체 구역</button>
+        <button type="button" data-zone-pick="하늘호수정원" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">하늘호수정원</button>
+        <button type="button" data-zone-pick="갯벌생태정원" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">갯벌생태정원</button>
+        <button type="button" data-zone-pick="나래정원" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">나래정원</button>
+        <button type="button" data-zone-pick="노을정원" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">노을정원</button>
+        <button type="button" data-zone-pick="확장예정구역" class="zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">확장예정구역</button>
+      </div>
+    </div>
+
+    <!-- Layer Filter Popover -->
+    <div id="layer-popover" class="hidden float-card rounded-2xl mt-2 p-3">
+      <div class="text-[11px] font-bold text-gray-500 mb-2">지도 표시 레이어</div>
+      <div class="flex items-center justify-around text-xs font-medium">
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input id="toggle-tree" type="checkbox" checked class="w-4 h-4 accent-[#1B4332]">
+          <span class="w-2.5 h-2.5 rounded-full bg-[#1B4332] inline-block"></span><span>교목(점)</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input id="toggle-shrub" type="checkbox" checked class="w-4 h-4 accent-emerald-600">
+          <span class="w-3 h-1.5 rounded bg-[#10B981] inline-block"></span><span>관목(선·면)</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input id="toggle-flower" type="checkbox" checked class="w-4 h-4 accent-[#C85A17]">
+          <span class="w-2.5 h-2.5 rounded-sm bg-[#C85A17]/40 border border-[#C85A17] inline-block"></span><span>초화류(면)</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Active Drawing Bar (floating under search when drawing) -->
+    <div id="draw-banner" class="hidden float-card rounded-2xl mt-2 p-2.5 border-amber-300 bg-amber-50/95">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" data-mode="tree" class="mode-chip px-2.5 py-1 rounded-lg border border-gray-300 bg-white font-semibold">교목(점)</button>
+          <button type="button" data-mode="shrub-line" class="mode-chip px-2.5 py-1 rounded-lg border border-gray-300 bg-white font-semibold">관목(선)</button>
+          <button type="button" data-mode="shrub-area" class="mode-chip px-2.5 py-1 rounded-lg border border-gray-300 bg-white font-semibold">관목(면)</button>
+          <button type="button" data-mode="flower" class="mode-chip px-2.5 py-1 rounded-lg border border-gray-300 bg-white font-semibold">초화류(면)</button>
+        </div>
+        <button id="btn-draw-close" type="button" class="text-gray-500 hover:text-gray-800 font-bold px-1.5">✕</button>
+      </div>
+      <div class="mt-2 pt-2 border-t border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
+        <span id="draw-status-text" class="font-medium truncate">유형을 선택하고 지도를 터치하세요.</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <span id="draw-metric" class="px-1.5 py-0.5 rounded bg-amber-200/80 font-mono text-[11px] font-semibold">0점</span>
+          <button id="btn-draw-undo" type="button" class="px-2 py-1 rounded-lg bg-white border border-amber-300 font-semibold">취소</button>
+          <button id="btn-draw-finish" type="button" class="px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-semibold">완료</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOP-LEFT FLOATING BRAND & ROLE PILL (K-GeoP Logo Position) -->
+  <div class="fixed top-[68px] left-3 z-[450] flex flex-col gap-1.5 items-start">
+    <div class="float-card rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+      <span class="w-2.5 h-2.5 rounded-full bg-[#1B4332] inline-block"></span>
+      <span class="text-xs font-extrabold text-[#1B4332] tracking-tight">줄포노을빛정원</span>
+      <div class="flex bg-gray-100 rounded-lg p-0.5 text-[11px]">
+        <button id="role-admin" type="button" class="px-2 py-0.5 rounded-md bg-[#1B4332] text-white font-bold transition">관리자</button>
+        <button id="role-field" type="button" class="px-2 py-0.5 rounded-md text-gray-600 font-semibold transition">현장담당자</button>
+      </div>
+    </div>
+    <select id="staff-account-select" class="hidden float-card rounded-xl px-2.5 py-1 text-xs font-semibold text-[#1B4332] focus:outline-none">
+      <option value="김정원">담당자: 김정원</option>
+      <option value="이수목">담당자: 이수목</option>
+      <option value="박방제">담당자: 박방제</option>
+    </select>
+  </div>
+
+  <!-- RIGHT-SIDE FLOATING VERTICAL ACTION BUTTONS (Exact K-GeoP Style) -->
+  <div class="fixed top-[68px] right-3 z-[450] flex flex-col gap-2 items-center">
+    <!-- 큰글씨 -->
+    <button id="btn-large-text" type="button" class="fab-btn float-card text-[#1D4ED8]">
+      <span class="text-base font-extrabold leading-none">가</span>
+      <span class="text-[10px] font-semibold text-gray-700 leading-none">큰글씨</span>
+    </button>
+
+    <!-- 현위치 (GPS) -->
+    <button id="btn-gps" type="button" class="fab-btn float-card text-[#1D4ED8]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      <span class="text-[10px] font-semibold text-gray-700 leading-none">현위치</span>
+    </button>
+
+    <!-- 수목 작도 (점·선·면) -->
+    <button id="btn-fab-draw" type="button" class="fab-btn float-card text-[#1B4332]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span class="text-[10px] font-semibold text-gray-700 leading-none">작도</span>
+    </button>
+
+    <!-- 엑셀 출력 -->
+    <button id="btn-excel-quick" type="button" class="fab-btn float-card text-[#059669]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>
+      <span class="text-[10px] font-semibold text-gray-700 leading-none">엑셀</span>
+    </button>
+
+    <!-- Zoom Pill (+ / -) -->
+    <div class="float-card rounded-2xl flex flex-col overflow-hidden w-[52px]">
+      <button id="btn-zoom-in" type="button" class="h-11 flex items-center justify-center text-gray-700 hover:bg-gray-100 text-xl font-medium border-b border-gray-200">+</button>
+      <button id="btn-zoom-out" type="button" class="h-11 flex items-center justify-center text-gray-700 hover:bg-gray-100 text-xl font-medium">−</button>
+    </div>
+
+    <!-- 네이버 지도 키 (Admin Only) -->
+    <button id="btn-naver-modal" type="button" class="fab-btn float-card text-[#03C75A]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/></svg>
+      <span class="text-[10px] font-semibold text-gray-700 leading-none">네이버키</span>
+    </button>
+  </div>
+
+  <!-- BOTTOM-LEFT STATUS PILL (K-GeoP '안내 >' Style) -->
+  <button id="btn-status-pill" type="button" class="fixed left-3 bottom-[76px] z-[450] float-card rounded-r-2xl rounded-l-xl px-3 py-2 flex items-center gap-2 text-xs font-bold text-gray-800 hover:bg-white transition">
+    <span id="pill-kpi-text">전체 6건 · 6종 · 자생 100%</span>
+    <span class="text-gray-400">›</span>
+  </button>
+
+  <!-- BOTTOM FLOATING MAP ENGINE NOTICE (K-GeoP Notice Pill Style) -->
+  <div class="fixed left-1/2 -translate-x-1/2 bottom-[76px] z-[440] hidden sm:flex float-card rounded-full px-3.5 py-1.5 text-[11px] text-gray-600 items-center gap-1.5 pointer-events-none">
+    <span id="map-engine-badge">네이버 지도 연결 중 · 도메인 미등록 시 미리보기 지도 표시</span>
+  </div>
+
+  <!-- SLIDE-UP BOTTOM SHEET (수목현황 / 방제이력 / 상세·사진 / 신규등록) -->
+  <div id="bottom-sheet" class="bottom-sheet">
+    <!-- Sheet Drag Handle & Header -->
+    <div class="px-4 pt-2.5 pb-2 border-b border-gray-100 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2">
+        <span id="sheet-title" class="text-sm font-bold text-[#1B4332]">전체 수목 현황</span>
+        <span id="sheet-subtitle" class="text-[11px] text-gray-500"></span>
+      </div>
+      <button id="btn-sheet-close" type="button" class="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-500 font-bold">✕</button>
+    </div>
+
+    <!-- Sheet Body -->
+    <div class="p-4 overflow-y-auto flex-1">
+
+      <!-- VIEW 1: 전체 수목 현황 -->
+      <div id="view-list" class="flex flex-col gap-2.5">
+        <div class="flex items-center justify-between text-xs text-gray-600 bg-[#F4F7F4] rounded-xl px-3 py-2">
+          <span id="kpi-summary-bar" class="font-semibold text-[#1B4332]">전체 6건 · 6종 · 자생 100%</span>
+          <button id="btn-excel-assets" type="button" class="text-[#C85A17] font-bold hover:underline">엑셀 저장 (.xlsx)</button>
+        </div>
+        <div id="asset-list" class="flex flex-col gap-2"></div>
+      </div>
+
+      <!-- VIEW 2: 기간별 · 수목별 · 현장담당자별 관리현황 및 방제이력 -->
+      <div id="view-history" class="hidden flex-col gap-3">
+        <div class="bg-[#F4F7F4] rounded-xl p-3 flex flex-col gap-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-[#1B4332]">조회 조건</span>
+            <div class="flex gap-1">
+              <button id="hist-cat-all" type="button" class="px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-semibold">전체 관리</button>
+              <button id="hist-cat-pest" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 text-[11px] font-semibold">방제이력만</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-gray-500 mb-0.5">시작일</label>
+              <input id="hist-start" type="date" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg bg-white">
+            </div>
+            <div>
+              <label class="block text-[10px] text-gray-500 mb-0.5">종료일</label>
+              <input id="hist-end" type="date" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg bg-white">
+            </div>
+            <div>
+              <label class="block text-[10px] text-gray-500 mb-0.5">수목별</label>
+              <select id="hist-asset" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg bg-white"><option value="all">전체 수목</option></select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-gray-500 mb-0.5">현장담당자별</label>
+              <select id="hist-worker" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg bg-white"><option value="all">전체 담당자</option></select>
+            </div>
+          </div>
+          <div class="flex items-center justify-between pt-1">
+            <span id="hist-summary" class="text-[11px] text-gray-600 font-semibold">조회 결과 0건</span>
+            <button id="btn-excel-history" type="button" class="px-3 py-1.5 rounded-lg bg-[#C85A17] text-white text-[11px] font-bold">조회결과 엑셀 출력</button>
+          </div>
+        </div>
+        <div id="history-list" class="flex flex-col gap-2"></div>
+      </div>
+
+      <!-- VIEW 3: 상세 · 방제이력 입력 · 사진 등록 -->
+      <div id="view-detail" class="hidden flex-col gap-3">
+        <div id="detail-empty" class="text-center py-8 text-xs text-gray-400">
+          지도에서 수목(점·선·면)을 터치하거나 수목현황에서 선택해 주세요.
+        </div>
+        <div id="detail-content" class="hidden flex-col gap-3">
+          <div class="bg-[#F4F7F4] rounded-xl p-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span id="det-type-badge" class="px-2 py-0.5 rounded text-[11px] font-bold text-white bg-[#1B4332]">교목(점)</span>
+                  <span id="det-native-badge" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800">자생</span>
+                  <span id="det-health-badge" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-800">양호</span>
+                </div>
+                <h3 id="det-name" class="text-base font-bold text-gray-900"></h3>
+                <p id="det-sci" class="text-xs italic text-gray-500"></p>
+              </div>
+              <div class="flex gap-1">
+                <button id="btn-det-zoom" type="button" class="px-2.5 py-1 text-xs rounded-lg bg-white border border-gray-300 font-semibold">위치</button>
+                <button id="btn-det-delete" type="button" class="px-2.5 py-1 text-xs rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold">삭제</button>
+              </div>
+            </div>
+            <div class="mt-2.5 pt-2 border-t border-emerald-900/10 grid grid-cols-2 gap-y-1 text-xs">
+              <div><span class="text-gray-500">ID:</span> <strong id="det-id" class="font-mono"></strong></div>
+              <div><span class="text-gray-500">구역:</span> <strong id="det-zone"></strong></div>
+              <div><span class="text-gray-500">규격:</span> <strong id="det-spec"></strong></div>
+              <div><span class="text-gray-500">규모:</span> <strong id="det-qty"></strong></div>
+              <div><span class="text-gray-500">식재일:</span> <strong id="det-planted"></strong></div>
+              <div><span class="text-gray-500">최근점검:</span> <strong id="det-inspected"></strong></div>
+            </div>
+          </div>
+
+          <form id="log-form" class="border border-gray-200 rounded-xl p-3 grid grid-cols-2 gap-2 text-xs">
+            <div class="col-span-2 font-bold text-[#1B4332]">방제·점검 이력 추가</div>
+            <input id="log-date" type="date" required class="px-2 py-1.5 border border-gray-300 rounded-lg">
+            <select id="log-category" class="px-2 py-1.5 border border-gray-300 rounded-lg bg-white">
+              <option value="방제">방제</option>
+              <option value="점검">점검</option>
+              <option value="전정">전정</option>
+              <option value="관수">관수</option>
+            </select>
+            <input id="log-target" type="text" required placeholder="병해충명 또는 점검 소견" class="col-span-2 px-2.5 py-1.5 border border-gray-300 rounded-lg">
+            <input id="log-chemical" type="text" placeholder="약제명·희석배수" class="px-2.5 py-1.5 border border-gray-300 rounded-lg">
+            <input id="log-worker" type="text" required placeholder="현장담당자명" class="px-2.5 py-1.5 border border-gray-300 rounded-lg">
+            <button type="submit" class="col-span-2 py-2 rounded-lg bg-[#1B4332] text-white font-bold">+ 이력 저장</button>
+          </form>
+
+          <div id="det-logs-list" class="flex flex-col gap-1.5"></div>
+
+          <div class="border border-gray-200 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-[#1B4332]">현장 사진 (<span id="det-photo-count">0</span>)</span>
+              <label class="px-3 py-1 rounded-lg bg-[#C85A17] text-white text-xs font-bold cursor-pointer">
+                + 사진 촬영/첨부
+                <input id="photo-upload-input" type="file" accept="image/*" capture="environment" multiple class="hidden">
+              </label>
+            </div>
+            <div id="det-photos-grid" class="grid grid-cols-2 gap-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 4: 신규 수목 등록 -->
+      <div id="view-form" class="hidden">
+        <form id="asset-form" class="flex flex-col gap-2.5 text-xs">
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-emerald-900">
+            <div id="form-geom-title" class="font-bold">먼저 지도에서 작도(점·선·면)를 완료하세요</div>
+            <div id="form-geom-summary" class="font-mono text-[11px] text-emerald-700 mt-0.5">좌표 미지정</div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <select id="f-type" class="px-2.5 py-2 border border-gray-300 rounded-lg bg-white">
+              <option value="tree">교목 (점)</option>
+              <option value="shrub-line">관목 (선)</option>
+              <option value="shrub-area">관목 (면)</option>
+              <option value="flower">초화류 (면)</option>
+            </select>
+            <select id="f-zone" class="px-2.5 py-2 border border-gray-300 rounded-lg bg-white">
+              <option value="하늘호수정원">하늘호수정원</option>
+              <option value="갯벌생태정원">갯벌생태정원</option>
+              <option value="나래정원">나래정원</option>
+              <option value="노을정원">노을정원</option>
+              <option value="확장예정구역">확장예정구역</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="f-name" type="text" required placeholder="나무/식물 이름 (필수)" class="px-2.5 py-2 border border-gray-300 rounded-lg">
+            <input id="f-sci" type="text" placeholder="학명 (선택)" class="px-2.5 py-2 border border-gray-300 rounded-lg">
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <select id="f-native" class="px-2 py-2 border border-gray-300 rounded-lg bg-white">
+              <option value="true">자생식물</option>
+              <option value="false">재배·도입</option>
+            </select>
+            <select id="f-health" class="px-2 py-2 border border-gray-300 rounded-lg bg-white">
+              <option value="양호">양호</option>
+              <option value="주의">주의</option>
+              <option value="고사">고사</option>
+            </select>
+            <input id="f-qty" type="number" min="1" value="1" required placeholder="수량" class="px-2.5 py-2 border border-gray-300 rounded-lg">
+          </div>
+          <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-200 grid grid-cols-4 gap-1.5">
+            <div><label class="block text-[10px] text-gray-500">H(m)</label><input id="f-h" type="number" step="0.1" min="0" class="w-full px-1.5 py-1 border border-gray-300 rounded bg-white"></div>
+            <div><label class="block text-[10px] text-gray-500">B(cm)</label><input id="f-b" type="number" step="1" min="0" class="w-full px-1.5 py-1 border border-gray-300 rounded bg-white"></div>
+            <div><label class="block text-[10px] text-gray-500">R(cm)</label><input id="f-r" type="number" step="1" min="0" class="w-full px-1.5 py-1 border border-gray-300 rounded bg-white"></div>
+            <div><label class="block text-[10px] text-gray-500">W(m)</label><input id="f-w" type="number" step="0.1" min="0" class="w-full px-1.5 py-1 border border-gray-300 rounded bg-white"></div>
+            <div><label class="block text-[10px] text-gray-500">포트(cm)</label><input id="f-pot" type="number" step="1" min="0" class="w-full px-1.5 py-1 border border-gray-300 rounded bg-white"></div>
+            <div><label class="block text-[10px] text-gray-500">연장(m)</label><input id="f-len" type="number" readonly class="w-full px-1.5 py-1 border border-gray-200 rounded bg-gray-100 font-mono"></div>
+            <div class="col-span-2"><label class="block text-[10px] text-gray-500">면적(㎡)</label><input id="f-area" type="number" readonly class="w-full px-1.5 py-1 border border-gray-200 rounded bg-gray-100 font-mono"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="block text-[10px] text-gray-500 mb-0.5">식재일</label><input id="f-planted" type="date" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg"></div>
+            <div><label class="block text-[10px] text-gray-500 mb-0.5">점검일</label><input id="f-inspected" type="date" class="w-full px-2 py-1.5 border border-gray-300 rounded-lg"></div>
+          </div>
+          <input id="f-worker" type="text" placeholder="담당자명" class="px-2.5 py-2 border border-gray-300 rounded-lg">
+          <input id="f-note" type="text" placeholder="초기 점검/방제 메모 (선택)" class="px-2.5 py-2 border border-gray-300 rounded-lg">
+          <button type="submit" class="py-2.5 rounded-xl bg-[#1B4332] text-white font-bold text-sm">수목 저장</button>
+        </form>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- FIXED BOTTOM NAVIGATION BAR (Exact K-GeoP 4-Tab Style) -->
+  <nav class="fixed bottom-0 left-0 right-0 h-[62px] bg-white border-t border-gray-200 z-[700] grid grid-cols-4">
+    <button id="nav-list" type="button" class="nav-btn flex flex-col items-center justify-center gap-1 text-gray-500 hover:text-[#1B4332]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 22v-7M12 15c-3.5 0-6-2.5-6-6 0-3.5 2.5-6 6-7 3.5 1 6 3.5 6 7 0 3.5-2.5 6-6 6z"/></svg>
+      <span class="text-[11px]">수목현황</span>
+    </button>
+    <button id="nav-history" type="button" class="nav-btn flex flex-col items-center justify-center gap-1 text-gray-500 hover:text-[#1B4332]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2M9 12h6M9 16h4"/></svg>
+      <span class="text-[11px]">방제이력</span>
+    </button>
+    <button id="nav-detail" type="button" class="nav-btn flex flex-col items-center justify-center gap-1 text-gray-500 hover:text-[#1B4332]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span class="text-[11px]">상세·사진</span>
+    </button>
+    <button id="nav-draw" type="button" class="nav-btn flex flex-col items-center justify-center gap-1 text-gray-500 hover:text-[#1B4332]">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      <span class="text-[11px]">수목등록</span>
+    </button>
+  </nav>
+
+  <!-- Naver Map Client ID Modal (Admin Only) -->
+  <div id="naver-modal" class="hidden fixed inset-0 z-[1000] bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl">
+      <h3 class="text-base font-bold text-[#1B4332] mb-1.5">네이버 지도 API 키 설정 (관리자)</h3>
+      <p class="text-xs text-gray-600 mb-3 leading-relaxed">
+        네이버 클라우드 플랫폼(Maps)에서 발급받은 <strong>Client ID (ncpKeyId)</strong>를 입력하면 실제 <strong>네이버 지도</strong>로 전환됩니다. (접속 도메인이 NCP Web 서비스 URL에 등록되어 있어야 합니다.)
+      </p>
+      <input id="naver-key-input" type="text" placeholder="네이버 Maps Client ID 입력" class="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl mb-3 font-mono">
+      <div class="flex justify-between items-center text-xs">
+        <button id="btn-naver-clear" type="button" class="text-gray-500 hover:underline">미리보기 복귀</button>
+        <div class="flex gap-2">
+          <button id="btn-naver-close" type="button" class="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-700 font-semibold">닫기</button>
+          <button id="btn-naver-apply" type="button" class="px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white font-semibold">적용</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[1100] bg-gray-900/90 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg whitespace-nowrap"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const DEFAULT_NAVER_APP_KEY = 'dssu3kj7kf';
+      const JULPO_CENTER = [35.579653, 126.666389];
+      const STORAGE_KEY = 'julpo_tree_manager_v3';
+      const NAVER_KEY_STORAGE = 'julpo_naver_app_key_v2';
+
+      function getDefaultAssets() {
+        return [
+          {
+            id: 'JP-T-001', zone: '노을정원', type: 'tree',
+            nameKr: '해송 (곰솔)', sciName: 'Pinus thunbergii', isNative: true, health: '양호',
+            specH: 4.5, specB: 18, specR: null, specW: 2.6, potCm: null,
+            qty: 1, lengthM: null, areaM2: null,
+            plantedAt: '2023-10-15', lastInspectedAt: '2026-10-20',
+            coords: [35.58015, 126.66585],
+            logs: [
+              { date: '2026-10-20', category: '점검', target: '해풍 피해 없음, 수세 양호', chemical: '-', worker: '김정원' },
+              { date: '2026-05-12', category: '방제', target: '소나무재선충 예방 나무주사', chemical: '에마멕틴벤조에이트 원액', worker: '박방제' }
+            ],
+            photos: []
+          },
+          {
+            id: 'JP-T-002', zone: '하늘호수정원', type: 'tree',
+            nameKr: '팽나무', sciName: 'Celtis sinensis', isNative: true, health: '주의',
+            specH: 5.2, specB: 22, specR: null, specW: 3.4, potCm: null,
+            qty: 1, lengthM: null, areaM2: null,
+            plantedAt: '2023-10-20', lastInspectedAt: '2026-11-05',
+            coords: [35.57992, 126.66712],
+            logs: [
+              { date: '2026-11-05', category: '방제', target: '잎말이나방 초기 발견·살포', chemical: '친환경 BT제 1000배', worker: '박방제' }
+            ],
+            photos: []
+          },
+          {
+            id: 'JP-SL-001', zone: '나래정원', type: 'shrub-line',
+            nameKr: '찔레꽃 (생울타리)', sciName: 'Rosa multiflora', isNative: true, health: '양호',
+            specH: 1.2, specB: null, specR: null, specW: 1.0, potCm: null,
+            qty: 45, lengthM: 64.5, areaM2: null,
+            plantedAt: '2024-04-10', lastInspectedAt: '2026-09-18',
+            coords: [[35.57945, 126.66560], [35.57958, 126.66605], [35.57970, 126.66630]],
+            logs: [
+              { date: '2026-09-18', category: '전정', target: '탐방로 경계 생울타리 수형 정리', chemical: '-', worker: '이수목' }
+            ],
+            photos: []
+          },
+          {
+            id: 'JP-SA-001', zone: '노을정원', type: 'shrub-area',
+            nameKr: '해당화 군식 화단', sciName: 'Rosa rugosa', isNative: true, health: '양호',
+            specH: 0.9, specB: null, specR: null, specW: 0.8, potCm: null,
+            qty: 120, lengthM: null, areaM2: 245.0,
+            plantedAt: '2025-03-22', lastInspectedAt: '2026-10-12',
+            coords: [[35.57968, 126.66658], [35.57980, 126.66678], [35.57964, 126.66690], [35.57955, 126.66668]],
+            logs: [
+              { date: '2026-10-12', category: '방제', target: '진딧물 예방 친환경 약제 살포', chemical: '님오일 500배', worker: '박방제' }
+            ],
+            photos: []
+          },
+          {
+            id: 'JP-F-001', zone: '갯벌생태정원', type: 'flower',
+            nameKr: '해국 군락 화단', sciName: 'Aster spathulifolius', isNative: true, health: '양호',
+            specH: 0.4, specB: null, specR: null, specW: null, potCm: 12,
+            qty: 320, lengthM: null, areaM2: 410.2,
+            plantedAt: '2025-04-05', lastInspectedAt: '2026-10-28',
+            coords: [[35.57925, 126.66655], [35.57938, 126.66682], [35.57918, 126.66698], [35.57908, 126.66668]],
+            logs: [
+              { date: '2026-10-28', category: '점검', target: '가을 개화율 90% 이상 양호', chemical: '-', worker: '김정원' }
+            ],
+            photos: []
+          },
+          {
+            id: 'JP-F-002', zone: '갯벌생태정원', type: 'flower',
+            nameKr: '함초·나문재 염생식물원', sciName: 'Salicornia europaea', isNative: true, health: '양호',
+            specH: 0.3, specB: null, specR: null, specW: null, potCm: null,
+            qty: 500, lengthM: null, areaM2: 685.0,
+            plantedAt: '2023-11-01', lastInspectedAt: '2026-11-10',
+            coords: [[35.57895, 126.66590], [35.57910, 126.66625], [35.57885, 126.66638], [35.57875, 126.66600]],
+            logs: [
+              { date: '2026-11-10', category: '점검', target: '염생식물 경관 및 외래잡초 제거', chemical: '-', worker: '이수목' }
+            ],
+            photos: []
+          }
+        ];
+      }
+
+      // State
+      let assets = [];
+      let selectedId = null;
+      let currentRole = 'admin';
+      let selectedZone = 'all';
+      let currentMode = 'select';
+      let histOnlyPest = false;
+      let draftCoords = [];
+      let pendingGeom = null;
+      let activeSheet = null; // null | 'list' | 'history' | 'detail' | 'form'
+
+      // Map Engines
+      let activeEngine = 'leaflet';
+      let naverMap = null;
+      let naverOverlays = [];
+      let naverDraftOverlays = [];
+      let naverGpsMarker = null;
+      let naverLoadedKey = null;
+      let leafletGpsMarker = null;
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const p = JSON.parse(raw);
+            if (Array.isArray(p) && p.length) { assets = p; return; }
+          }
+        } catch (e) {}
+        assets = getDefaultAssets();
+      }
+      function saveState() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(assets)); } catch (e) {}
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+      }
+
+      // Leaflet Fallback Engine
+      const lMap = L.map('map-leaflet', { zoomControl: false }).setView(JULPO_CENTER, 17);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19, attribution: 'Esri Imagery' }
+      ).addTo(lMap);
+
+      const lLayerTrees = L.layerGroup().addTo(lMap);
+      const lLayerShrubs = L.layerGroup().addTo(lMap);
+      const lLayerFlowers = L.layerGroup().addTo(lMap);
+      const lLayerDraft = L.layerGroup().addTo(lMap);
+
+      // Geodesic Math
+      function haversineDist(p1, p2) {
+        const R = 6371000, rad = (d) => (d * Math.PI) / 180;
+        const dLat = rad(p2[0] - p1[0]), dLon = rad(p2[1] - p1[1]);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(p1[0])) * Math.cos(rad(p2[0])) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+      function calcPolylineLength(coords) {
+        let t = 0;
+        for (let i = 1; i < coords.length; i++) t += haversineDist(coords[i - 1], coords[i]);
+        return Math.round(t * 10) / 10;
+      }
+      function calcPolygonArea(coords) {
+        if (coords.length < 3) return 0;
+        const R = 6378137, rad = (d) => (d * Math.PI) / 180;
+        let area = 0;
+        for (let i = 0; i < coords.length; i++) {
+          const p1 = coords[i], p2 = coords[(i + 1) % coords.length];
+          area += rad(p2[1] - p1[1]) * (2 + Math.sin(rad(p1[0])) + Math.sin(rad(p2[0])));
+        }
+        return Math.round(Math.abs((area * R * R) / 2) * 10) / 10;
+      }
+
+      function typeLabel(t) {
+        if (t === 'tree') return '교목(점)';
+        if (t === 'shrub-line') return '관목(선)';
+        if (t === 'shrub-area') return '관목(면)';
+        return '초화류(면)';
+      }
+      function badgeClass(t) {
+        if (t === 'tree') return 'bg-[#1B4332]';
+        if (t === 'shrub-line' || t === 'shrub-area') return 'bg-emerald-600';
+        return 'bg-[#C85A17]';
+      }
+      function formatSpec(a) {
+        const p = [];
+        if (a.specH) p.push('H' + a.specH + 'm');
+        if (a.specB) p.push('B' + a.specB + 'cm');
+        if (a.specR) p.push('R' + a.specR + 'cm');
+        if (a.specW) p.push('W' + a.specW + 'm');
+        if (a.potCm) p.push('포트' + a.potCm + 'cm');
+        return p.length ? p.join('×') : '-';
+      }
+      function formatQtyScale(a) {
+        if (a.type === 'shrub-line' && a.lengthM) return `${a.qty}주 · ${a.lengthM}m`;
+        if ((a.type === 'shrub-area' || a.type === 'flower') && a.areaM2) return `${a.qty}본 · ${a.areaM2}㎡`;
+        return `${a.qty}주`;
+      }
+      function isLayerVisible(t) {
+        if (t === 'tree') return document.getElementById('toggle-tree').checked;
+        if (t === 'shrub-line' || t === 'shrub-area') return document.getElementById('toggle-shrub').checked;
+        return document.getElementById('toggle-flower').checked;
+      }
+
+      // Live Naver Map v3 Engine
+      function fallbackToLeaflet(badgeMsg, toastMsg) {
+        activeEngine = 'leaflet';
+        document.getElementById('map-naver').classList.add('hidden');
+        document.getElementById('map-leaflet').classList.remove('hidden');
+        document.getElementById('map-engine-badge').textContent = badgeMsg;
+        lMap.invalidateSize();
+        renderMap();
+        renderDraft();
+        if (toastMsg) showToast(toastMsg);
+      }
+
+      window.navermap_authFailure = function () {
+        fallbackToLeaflet(
+          '네이버 지도 인증 실패 · NCP Web 서비스 URL 확인 필요',
+          '네이버 지도 인증 실패: NCP 콘솔의 Web 서비스 URL에 현재 도메인을 등록하세요.'
+        );
+      };
+
+      function initNaverMap(appKey) {
+        if (!appKey) return;
+        const bootNaver = () => {
+          if (!window.naver || !window.naver.maps) {
+            fallbackToLeaflet('네이버 지도 SDK 초기화 실패 · 미리보기 지도 표시', '네이버 지도를 불러오지 못해 미리보기 지도로 전환합니다.');
+            return;
+          }
+          document.getElementById('map-leaflet').classList.add('hidden');
+          document.getElementById('map-naver').classList.remove('hidden');
+          if (!naverMap) {
+            naverMap = new window.naver.maps.Map(document.getElementById('map-naver'), {
+              center: new window.naver.maps.LatLng(JULPO_CENTER[0], JULPO_CENTER[1]),
+              zoom: 17,
+              mapTypeId: window.naver.maps.MapTypeId.HYBRID,
+              zoomControl: false,
+              mapTypeControl: false,
+              scaleControl: false,
+              logoControl: true,
+              mapDataControl: false
+            });
+            window.naver.maps.Event.addListener(naverMap, 'click', (ev) => {
+              if (ev && ev.coord) handleMapClick(ev.coord.lat(), ev.coord.lng());
+            });
+          } else {
+            window.naver.maps.Event.trigger(naverMap, 'resize');
+          }
+          activeEngine = 'naver';
+          naverLoadedKey = appKey;
+          document.getElementById('map-engine-badge').textContent = '네이버 지도 실시간 연동 중';
+          renderMap();
+          renderDraft();
+          showToast('네이버 지도로 전환되었습니다.');
+        };
+        if (window.naver && window.naver.maps && naverLoadedKey === appKey) {
+          bootNaver();
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(appKey)}`;
+        s.onload = bootNaver;
+        s.onerror = () => fallbackToLeaflet(
+          '네이버 지도 연결 실패 · 미리보기 지도 표시',
+          '네이버 지도 SDK 로드 실패: 네트워크 또는 Client ID를 확인하세요.'
+        );
+        document.head.appendChild(s);
+      }
+
+      // Bottom Sheet Controller
+      function openSheet(name) {
+        activeSheet = name;
+        const sheet = document.getElementById('bottom-sheet');
+        const titleEl = document.getElementById('sheet-title');
+        const subEl = document.getElementById('sheet-subtitle');
+        ['list', 'history', 'detail', 'form'].forEach((v) => {
+          document.getElementById('view-' + v).classList.toggle('hidden', v !== name);
+          if (v === name && v !== 'form') document.getElementById('view-' + v).classList.add('flex');
+        });
+        document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
+        if (name === 'list') {
+          titleEl.textContent = '전체 수목 현황';
+          subEl.textContent = selectedZone === 'all' ? '전체 구역' : selectedZone;
+          document.getElementById('nav-list').classList.add('active');
+          renderList();
+        } else if (name === 'history') {
+          titleEl.textContent = '관리현황 · 방제이력';
+          subEl.textContent = '기간·수목·담당자별';
+          document.getElementById('nav-history').classList.add('active');
+          renderHistory();
+        } else if (name === 'detail') {
+          titleEl.textContent = '수목 상세 · 사진';
+          subEl.textContent = selectedId || '';
+          document.getElementById('nav-detail').classList.add('active');
+          renderDetail();
+        } else if (name === 'form') {
+          titleEl.textContent = '신규 수목 등록';
+          subEl.textContent = pendingGeom ? typeLabel(pendingGeom.type) : '작도 대기';
+          document.getElementById('nav-draw').classList.add('active');
+        }
+        sheet.classList.add('open');
+      }
+
+      function closeSheet() {
+        activeSheet = null;
+        document.getElementById('bottom-sheet').classList.remove('open');
+        document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
+      }
+
+      // Render KPIs
+      function renderKPIs() {
+        const speciesCount = new Set(assets.map((a) => a.nameKr.trim())).size;
+        const nativeCount = assets.filter((a) => a.isNative).length;
+        const ratio = assets.length ? Math.round((nativeCount / assets.length) * 100) : 0;
+        const text = `전체 ${assets.length}건 · ${speciesCount}종 · 자생 ${ratio}%`;
+        document.getElementById('pill-kpi-text').textContent = text;
+        document.getElementById('kpi-summary-bar').textContent = text;
+      }
+
+      // Render Map (Text-free tree dots!)
+      function renderMap() {
+        const filtered = assets.filter((a) => selectedZone === 'all' || a.zone === selectedZone);
+        if (activeEngine === 'naver' && naverMap) {
+          naverOverlays.forEach((o) => o.setMap(null));
+          naverOverlays = [];
+          filtered.forEach((a) => {
+            if (!isLayerVisible(a.type)) return;
+            const sel = a.id === selectedId;
+            if (a.type === 'tree' && Array.isArray(a.coords) && a.coords.length === 2) {
+              const bg = a.health === '주의' ? '#D97706' : a.health === '고사' ? '#DC2626' : '#1B4332';
+              const sz = sel ? 20 : 15;
+              const marker = new window.naver.maps.Marker({
+                position: new window.naver.maps.LatLng(a.coords[0], a.coords[1]),
+                map: naverMap,
+                title: `${a.nameKr} (${formatSpec(a)})`,
+                icon: {
+                  content: `<div class="tree-dot" style="width:${sz}px;height:${sz}px;background:${bg};${sel ? 'outline:3px solid #FDE047;' : ''}"></div>`,
+                  anchor: new window.naver.maps.Point(sz / 2, sz / 2)
+                }
+              });
+              window.naver.maps.Event.addListener(marker, 'click', () => selectAsset(a.id));
+              naverOverlays.push(marker);
+            } else if (a.type === 'shrub-line' && a.coords.length >= 2) {
+              const pl = new window.naver.maps.Polyline({
+                map: naverMap,
+                path: a.coords.map((c) => new window.naver.maps.LatLng(c[0], c[1])),
+                strokeWeight: sel ? 7 : 5,
+                strokeColor: sel ? '#FACC15' : '#10B981',
+                strokeOpacity: 0.92,
+                clickable: true
+              });
+              window.naver.maps.Event.addListener(pl, 'click', () => selectAsset(a.id));
+              naverOverlays.push(pl);
+            } else if ((a.type === 'shrub-area' || a.type === 'flower') && a.coords.length >= 3) {
+              const col = a.type === 'shrub-area' ? '#10B981' : '#C85A17';
+              const pg = new window.naver.maps.Polygon({
+                map: naverMap,
+                paths: [a.coords.map((c) => new window.naver.maps.LatLng(c[0], c[1]))],
+                strokeWeight: sel ? 3.5 : 2,
+                strokeColor: sel ? '#FACC15' : col,
+                strokeOpacity: 0.92,
+                fillColor: col,
+                fillOpacity: sel ? 0.45 : 0.28,
+                clickable: true
+              });
+              window.naver.maps.Event.addListener(pg, 'click', () => selectAsset(a.id));
+              naverOverlays.push(pg);
+            }
+          });
+          return;
+        }
+
+        lLayerTrees.clearLayers();
+        lLayerShrubs.clearLayers();
+        lLayerFlowers.clearLayers();
+        filtered.forEach((a) => {
+          const sel = a.id === selectedId;
+          if (a.type === 'tree' && a.coords.length === 2) {
+            const bg = a.health === '주의' ? '#D97706' : a.health === '고사' ? '#DC2626' : '#1B4332';
+            const sz = sel ? 20 : 15;
+            const icon = L.divIcon({
+              className: '',
+              html: `<div class="tree-dot" style="width:${sz}px;height:${sz}px;background:${bg};${sel ? 'outline:3px solid #FDE047;' : ''}"></div>`,
+              iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2]
+            });
+            L.marker(a.coords, { icon }).bindTooltip(`${a.nameKr} (${formatSpec(a)})`).on('click', () => selectAsset(a.id)).addTo(lLayerTrees);
+          } else if (a.type === 'shrub-line' && a.coords.length >= 2) {
+            L.polyline(a.coords, { color: sel ? '#FACC15' : '#10B981', weight: sel ? 7 : 5, opacity: 0.92 })
+              .bindTooltip(`${a.nameKr} (${a.lengthM || 0}m)`).on('click', () => selectAsset(a.id)).addTo(lLayerShrubs);
+          } else if (a.type === 'shrub-area' && a.coords.length >= 3) {
+            L.polygon(a.coords, { color: sel ? '#FACC15' : '#10B981', fillColor: '#10B981', fillOpacity: sel ? 0.45 : 0.28, weight: sel ? 3.5 : 2 })
+              .bindTooltip(`${a.nameKr} (${a.areaM2 || 0}㎡)`).on('click', () => selectAsset(a.id)).addTo(lLayerShrubs);
+          } else if (a.type === 'flower' && a.coords.length >= 3) {
+            L.polygon(a.coords, { color: sel ? '#FACC15' : '#C85A17', fillColor: '#C85A17', fillOpacity: sel ? 0.45 : 0.28, weight: sel ? 3.5 : 2 })
+              .bindTooltip(`${a.nameKr} (${a.areaM2 || 0}㎡)`).on('click', () => selectAsset(a.id)).addTo(lLayerFlowers);
+          }
+        });
+      }
+
+      // Render Draft
+      function renderDraft() {
+        const metric = document.getElementById('draw-metric');
+        const isLine = currentMode === 'shrub-line';
+        const isPoly = currentMode === 'shrub-area' || currentMode === 'flower';
+        const col = currentMode === 'flower' ? '#C85A17' : '#10B981';
+
+        if (isLine && draftCoords.length >= 2) metric.textContent = `${draftCoords.length}점 · ${calcPolylineLength(draftCoords)}m`;
+        else if (isPoly && draftCoords.length >= 3) metric.textContent = `${draftCoords.length}점 · ${calcPolygonArea(draftCoords)}㎡`;
+        else metric.textContent = `${draftCoords.length}점`;
+
+        if (activeEngine === 'naver' && naverMap) {
+          naverDraftOverlays.forEach((o) => o.setMap(null));
+          naverDraftOverlays = [];
+          draftCoords.forEach((pt) => {
+            const ov = new window.naver.maps.Marker({
+              position: new window.naver.maps.LatLng(pt[0], pt[1]),
+              map: naverMap,
+              icon: {
+                content: '<div style="width:10px;height:10px;border-radius:50%;background:#FDE047;border:2px solid #1B4332;"></div>',
+                anchor: new window.naver.maps.Point(5, 5)
+              }
+            });
+            naverDraftOverlays.push(ov);
+          });
+          if (isLine && draftCoords.length >= 2) {
+            const pl = new window.naver.maps.Polyline({
+              map: naverMap,
+              path: draftCoords.map((c) => new window.naver.maps.LatLng(c[0], c[1])),
+              strokeWeight: 4, strokeColor: col, strokeStyle: 'shortdash'
+            });
+            naverDraftOverlays.push(pl);
+          } else if (isPoly && draftCoords.length >= 3) {
+            const pg = new window.naver.maps.Polygon({
+              map: naverMap,
+              paths: [draftCoords.map((c) => new window.naver.maps.LatLng(c[0], c[1]))],
+              strokeWeight: 2, strokeColor: col, strokeStyle: 'shortdash', fillColor: col, fillOpacity: 0.25
+            });
+            naverDraftOverlays.push(pg);
+          } else if (isPoly && draftCoords.length === 2) {
+            const pl = new window.naver.maps.Polyline({
+              map: naverMap,
+              path: draftCoords.map((c) => new window.naver.maps.LatLng(c[0], c[1])),
+              strokeWeight: 2, strokeColor: col, strokeStyle: 'shortdash'
+            });
+            naverDraftOverlays.push(pl);
+          }
+          return;
+        }
+        lLayerDraft.clearLayers();
+        draftCoords.forEach((pt) => L.circleMarker(pt, { radius: 5, color: '#1B4332', fillColor: '#FDE047', fillOpacity: 1, weight: 2 }).addTo(lLayerDraft));
+        if (isLine && draftCoords.length >= 2) L.polyline(draftCoords, { color: col, weight: 4, dashArray: '6,6' }).addTo(lLayerDraft);
+        else if (isPoly && draftCoords.length >= 3) L.polygon(draftCoords, { color: col, fillColor: col, fillOpacity: 0.25, dashArray: '6,6' }).addTo(lLayerDraft);
+        else if (isPoly && draftCoords.length === 2) L.polyline(draftCoords, { color: col, weight: 2, dashArray: '6,6' }).addTo(lLayerDraft);
+      }
+
+      // Render List
+      function renderList() {
+        const q = document.getElementById('top-search-input').value.trim().toLowerCase();
+        const list = assets.filter((a) => {
+          if (selectedZone !== 'all' && a.zone !== selectedZone) return false;
+          if (q && !`${a.id} ${a.nameKr} ${a.sciName || ''} ${a.zone}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        const el = document.getElementById('asset-list');
+        if (!list.length) {
+          el.innerHTML = '<div class="text-center py-8 text-xs text-gray-400">검색 조건에 맞는 수목이 없습니다.</div>';
+          return;
+        }
+        el.innerHTML = list.map((a) => `
+          <button type="button" data-select-id="${a.id}" class="text-left w-full p-3 rounded-xl border border-gray-200 hover:bg-gray-50 transition ${a.id === selectedId ? 'ring-2 ring-[#C85A17]' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <div class="flex items-center gap-1.5">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold text-white ${badgeClass(a.type)}">${typeLabel(a.type)}</span>
+                <span class="font-bold text-xs text-gray-900">${a.nameKr}</span>
+              </div>
+              <span class="font-mono text-[10px] text-gray-400">${a.id}</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-gray-500">
+              <span>${a.zone} · ${formatQtyScale(a)}</span>
+              <span>점검 ${a.lastInspectedAt || '-'}</span>
+            </div>
+          </button>
+        `).join('');
+        el.querySelectorAll('[data-select-id]').forEach((b) => b.addEventListener('click', () => selectAsset(b.dataset.selectId, true)));
+      }
+
+      // History Filtering & Render
+      function getFilteredHistory() {
+        const s = document.getElementById('hist-start').value;
+        const e = document.getElementById('hist-end').value;
+        const af = document.getElementById('hist-asset').value;
+        const wf = document.getElementById('hist-worker').value;
+        const rows = [];
+        assets.forEach((a) => {
+          (a.logs || []).forEach((l) => {
+            if (histOnlyPest && l.category !== '방제') return;
+            if (s && l.date < s) return;
+            if (e && l.date > e) return;
+            if (af !== 'all' && a.id !== af) return;
+            if (wf !== 'all' && (l.worker || '') !== wf) return;
+            rows.push({ date: l.date, category: l.category, assetId: a.id, nameKr: a.nameKr, zone: a.zone, type: typeLabel(a.type), target: l.target, chemical: l.chemical || '-', worker: l.worker || '-' });
+          });
+        });
+        return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      }
+
+      function renderHistory() {
+        const aSel = document.getElementById('hist-asset'), wSel = document.getElementById('hist-worker');
+        const pa = aSel.value, pw = wSel.value;
+        aSel.innerHTML = '<option value="all">전체 수목</option>' + assets.map((a) => `<option value="${a.id}">${a.nameKr} (${a.id})</option>`).join('');
+        if (assets.some((a) => a.id === pa)) aSel.value = pa;
+        const workers = Array.from(new Set(assets.flatMap((a) => (a.logs || []).map((l) => l.worker).filter(Boolean)))).sort();
+        wSel.innerHTML = '<option value="all">전체 담당자</option>' + workers.map((w) => `<option value="${w}">${w}</option>`).join('');
+        if (workers.includes(pw)) wSel.value = pw;
+
+        const rows = getFilteredHistory();
+        document.getElementById('hist-summary').textContent = `조회 결과 ${rows.length}건`;
+        const el = document.getElementById('history-list');
+        el.innerHTML = rows.length ? rows.map((r) => `
+          <div class="p-2.5 rounded-xl border border-gray-200 bg-white text-xs">
+            <div class="flex items-center justify-between mb-1">
+              <div class="flex items-center gap-1.5">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${r.category === '방제' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">${r.category}</span>
+                <strong>${r.nameKr}</strong>
+              </div>
+              <span class="font-mono text-[10px] text-gray-500">${r.date}</span>
+            </div>
+            <div class="text-gray-700">${r.target}</div>
+            <div class="flex justify-between text-[11px] text-gray-500 mt-1">
+              <span>약제: ${r.chemical}</span>
+              <span class="font-semibold text-[#1B4332]">담당: ${r.worker}</span>
+            </div>
+          </div>
+        `).join('') : '<div class="text-center py-6 text-xs text-gray-400">조회된 이력이 없습니다.</div>';
+      }
+
+      // Detail Render
+      function renderDetail() {
+        const a = assets.find((x) => x.id === selectedId);
+        const emp = document.getElementById('detail-empty'), con = document.getElementById('detail-content');
+        if (!a) { emp.classList.remove('hidden'); con.classList.add('hidden'); return; }
+        emp.classList.add('hidden'); con.classList.remove('hidden'); con.classList.add('flex');
+
+        const tb = document.getElementById('det-type-badge');
+        tb.textContent = typeLabel(a.type);
+        tb.className = 'px-2 py-0.5 rounded text-[11px] font-bold text-white ' + badgeClass(a.type);
+        document.getElementById('det-native-badge').textContent = a.isNative ? '자생' : '재배·도입';
+        document.getElementById('det-health-badge').textContent = a.health;
+        document.getElementById('det-name').textContent = a.nameKr;
+        document.getElementById('det-sci').textContent = a.sciName || '학명 미입력';
+        document.getElementById('det-id').textContent = a.id;
+        document.getElementById('det-zone').textContent = a.zone;
+        document.getElementById('det-spec').textContent = formatSpec(a);
+        document.getElementById('det-qty').textContent = formatQtyScale(a);
+        document.getElementById('det-planted').textContent = a.plantedAt || '-';
+        document.getElementById('det-inspected').textContent = a.lastInspectedAt || '-';
+
+        const staff = currentRole === 'field' ? document.getElementById('staff-account-select').value : '관리자';
+        if (!document.getElementById('log-worker').value) document.getElementById('log-worker').value = staff;
+
+        document.getElementById('det-logs-list').innerHTML = (a.logs || []).map((l) => `
+          <div class="p-2 rounded-lg bg-gray-50 border border-gray-100 text-[11px]">
+            <div class="flex justify-between"><strong class="${l.category === '방제' ? 'text-amber-700' : 'text-emerald-700'}">${l.category}</strong><span class="font-mono text-gray-500">${l.date} · ${l.worker}</span></div>
+            <div class="text-gray-800 mt-0.5">${l.target}</div>
+            ${l.chemical && l.chemical !== '-' ? `<div class="text-gray-500">약제: ${l.chemical}</div>` : ''}
+          </div>
+        `).join('');
+
+        const photos = a.photos || [];
+        document.getElementById('det-photo-count').textContent = photos.length;
+        const pEl = document.getElementById('det-photos-grid');
+        pEl.innerHTML = photos.length ? photos.map((p, i) => `
+          <div class="rounded-lg overflow-hidden border border-gray-200">
+            <img src="${p.dataUrl}" alt="현장사진" class="w-full h-24 object-cover">
+            <div class="px-2 py-1 bg-white text-[10px] flex justify-between"><span>${p.takenAt}</span><button type="button" data-del-p="${i}" class="text-red-600 font-bold">삭제</button></div>
+          </div>
+        `).join('') : '<div class="col-span-2 text-center py-4 text-[11px] text-gray-400 border border-dashed rounded-lg">현장 사진을 등록하세요.</div>';
+        pEl.querySelectorAll('[data-del-p]').forEach((b) => b.addEventListener('click', () => {
+          a.photos.splice(Number(b.dataset.delP), 1); saveState(); renderDetail(); showToast('사진 삭제 완료');
+        }));
+      }
+
+      // Excel Export
+      function exportExcel(mode) {
+        const assetRows = assets.map((a) => ({
+          '관리ID': a.id, '주제정원': a.zone, '식재유형': typeLabel(a.type), '나무이름': a.nameKr, '학명': a.sciName || '',
+          '자생구분': a.isNative ? '자생' : '재배', '상태': a.health, '규격': formatSpec(a), '수량': a.qty,
+          '연장(m)': a.lengthM || '', '면적(㎡)': a.areaM2 || '', '식재일': a.plantedAt || '', '최근점검일': a.lastInspectedAt || ''
+        }));
+        const histRows = getFilteredHistory().map((r) => ({
+          '작업일': r.date, '구분': r.category, '관리ID': r.assetId, '나무이름': r.nameKr, '주제정원': r.zone,
+          '병해충/내용': r.target, '약제명': r.chemical, '현장담당자': r.worker
+        }));
+        const today = new Date().toISOString().slice(0, 10);
+        if (window.XLSX) {
+          const wb = window.XLSX.utils.book_new();
+          if (mode === 'all' || mode === 'assets') window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(assetRows), '전체수목현황');
+          if (mode === 'all' || mode === 'history') window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(histRows.length ? histRows : [{ '안내': '이력 없음' }]), '관리_방제이력');
+          const fn = mode === 'history' ? `줄포노을빛정원_방제이력_${today}.xlsx` : `줄포노을빛정원_수목현황_${today}.xlsx`;
+          window.XLSX.writeFile(wb, fn);
+          showToast(`엑셀 저장 완료 (${fn})`);
+          return;
+        }
+        showToast('엑셀 모듈을 불러오는 중입니다. 잠시 후 다시 시도하세요.');
+      }
+
+      function selectAsset(id, pan) {
+        selectedId = id;
+        renderMap();
+        openSheet('detail');
+        if (pan) zoomToAsset(id);
+      }
+
+      function zoomToAsset(id) {
+        const a = assets.find((x) => x.id === id);
+        if (!a) return;
+        const c = a.type === 'tree' ? a.coords : a.coords[0];
+        if (activeEngine === 'naver' && naverMap) {
+          if (a.type === 'tree') {
+            naverMap.setCenter(new window.naver.maps.LatLng(c[0], c[1]));
+            naverMap.setZoom(18);
+          } else {
+            const bounds = new window.naver.maps.LatLngBounds();
+            a.coords.forEach((pt) => bounds.extend(new window.naver.maps.LatLng(pt[0], pt[1])));
+            naverMap.fitBounds(bounds);
+          }
+        } else {
+          if (a.type === 'tree') lMap.setView(a.coords, 18);
+          else lMap.fitBounds(L.latLngBounds(a.coords), { padding: [50, 50], maxZoom: 18 });
+        }
+      }
+
+      function setMode(mode) {
+        currentMode = mode;
+        draftCoords = [];
+        renderDraft();
+        document.querySelectorAll('.mode-chip').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+        const txt = document.getElementById('draw-status-text');
+        if (mode === 'tree') txt.textContent = '교목(점): 지도에서 위치를 1회 터치하세요.';
+        else if (mode === 'shrub-line') txt.textContent = '관목(선): 2점 이상 찍고 [완료]를 누르세요.';
+        else if (mode === 'shrub-area') txt.textContent = '관목(면): 3점 이상 찍고 [완료]를 누르세요.';
+        else if (mode === 'flower') txt.textContent = '초화류(면): 3점 이상 찍고 [완료]를 누르세요.';
+      }
+
+      function openDrawingToolbar(initialMode) {
+        closeSheet();
+        document.getElementById('draw-banner').classList.remove('hidden');
+        document.getElementById('btn-fab-draw').classList.add('active');
+        setMode(initialMode || 'tree');
+      }
+
+      function closeDrawingToolbar() {
+        currentMode = 'select';
+        draftCoords = [];
+        renderDraft();
+        document.getElementById('draw-banner').classList.add('hidden');
+        document.getElementById('btn-fab-draw').classList.remove('active');
+      }
+
+      function handleMapClick(lat, lng) {
+        if (currentMode === 'select') return;
+        const pt = [lat, lng];
+        if (currentMode === 'tree') {
+          draftCoords = [pt];
+          renderDraft();
+          openRegForm({ type: 'tree', coords: pt, lengthM: null, areaM2: null });
+        } else {
+          draftCoords.push(pt);
+          renderDraft();
+        }
+      }
+
+      function openRegForm(geom) {
+        pendingGeom = geom;
+        closeDrawingToolbar();
+        document.getElementById('f-type').value = geom.type;
+        document.getElementById('f-len').value = geom.lengthM || '';
+        document.getElementById('f-area').value = geom.areaM2 || '';
+        const today = new Date().toISOString().slice(0, 10);
+        document.getElementById('f-planted').value = today;
+        document.getElementById('f-inspected').value = today;
+        document.getElementById('f-worker').value = currentRole === 'field' ? document.getElementById('staff-account-select').value : '관리자';
+        document.getElementById('form-geom-title').textContent = `${typeLabel(geom.type)} 좌표 지정 완료`;
+        document.getElementById('form-geom-summary').textContent = geom.type === 'tree'
+          ? `${geom.coords[0].toFixed(6)}, ${geom.coords[1].toFixed(6)}`
+          : geom.type === 'shrub-line' ? `꼭짓점 ${geom.coords.length}개 · 연장 ${geom.lengthM}m` : `꼭짓점 ${geom.coords.length}개 · 면적 ${geom.areaM2}㎡`;
+        openSheet('form');
+      }
+
+      function setRole(role) {
+        currentRole = role;
+        const adm = document.getElementById('role-admin'), fld = document.getElementById('role-field');
+        adm.className = role === 'admin' ? 'px-2 py-0.5 rounded-md bg-[#1B4332] text-white font-bold transition' : 'px-2 py-0.5 rounded-md text-gray-600 font-semibold transition';
+        fld.className = role === 'field' ? 'px-2 py-0.5 rounded-md bg-[#1B4332] text-white font-bold transition' : 'px-2 py-0.5 rounded-md text-gray-600 font-semibold transition';
+        document.getElementById('btn-naver-modal').classList.toggle('hidden', role !== 'admin');
+        document.getElementById('staff-account-select').classList.toggle('hidden', role !== 'field');
+        const w = role === 'field' ? document.getElementById('staff-account-select').value : '관리자';
+        document.getElementById('f-worker').value = w;
+        document.getElementById('log-worker').value = w;
+        showToast(role === 'admin' ? '관리자 권한 적용' : `현장담당자(${w}) 권한 적용`);
+      }
+
+      // Wire All Events
+      lMap.on('click', (e) => handleMapClick(e.latlng.lat, e.latlng.lng));
+
+      document.getElementById('role-admin').addEventListener('click', () => setRole('admin'));
+      document.getElementById('role-field').addEventListener('click', () => setRole('field'));
+      document.getElementById('staff-account-select').addEventListener('change', (e) => {
+        document.getElementById('f-worker').value = e.target.value;
+        document.getElementById('log-worker').value = e.target.value;
+      });
+
+      // Top Search & Popovers
+      const zonePop = document.getElementById('zone-popover');
+      const layerPop = document.getElementById('layer-popover');
+      document.getElementById('btn-top-search').addEventListener('click', () => openSheet('list'));
+      document.getElementById('top-search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') openSheet('list'); });
+      document.getElementById('btn-zone-popover').addEventListener('click', () => { layerPop.classList.add('hidden'); zonePop.classList.toggle('hidden'); });
+      document.getElementById('btn-layer-popover').addEventListener('click', () => { zonePop.classList.add('hidden'); layerPop.classList.toggle('hidden'); });
+
+      document.querySelectorAll('.zone-pick-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          selectedZone = b.dataset.zonePick;
+          document.querySelectorAll('.zone-pick-btn').forEach((x) => {
+            x.className = x.dataset.zonePick === selectedZone
+              ? 'zone-pick-btn px-2 py-1.5 rounded-lg bg-[#1B4332] text-white font-semibold'
+              : 'zone-pick-btn px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800';
+          });
+          zonePop.classList.add('hidden');
+          renderMap();
+          if (activeSheet === 'list') openSheet('list');
+          showToast(selectedZone === 'all' ? '전체 구역 표시' : `${selectedZone} 필터 적용`);
+        });
+      });
+
+      ['toggle-tree', 'toggle-shrub', 'toggle-flower'].forEach((id) => {
+        document.getElementById(id).addEventListener('change', () => {
+          if (activeEngine === 'naver') { renderMap(); }
+          else {
+            if (document.getElementById('toggle-tree').checked) lMap.addLayer(lLayerTrees); else lMap.removeLayer(lLayerTrees);
+            if (document.getElementById('toggle-shrub').checked) lMap.addLayer(lLayerShrubs); else lMap.removeLayer(lLayerShrubs);
+            if (document.getElementById('toggle-flower').checked) lMap.addLayer(lLayerFlowers); else lMap.removeLayer(lLayerFlowers);
+          }
+        });
+      });
+
+      // Right FABs
+      document.getElementById('btn-large-text').addEventListener('click', (e) => {
+        const on = document.body.classList.toggle('large-text');
+        e.currentTarget.classList.toggle('active', on);
+        showToast(on ? '큰글씨 모드 켜짐' : '기본 글씨 크기');
+      });
+
+      document.getElementById('btn-gps').addEventListener('click', () => {
+        if (!navigator.geolocation) { showToast('GPS를 지원하지 않는 환경입니다.'); return; }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = pos.coords.latitude, lng = pos.coords.longitude;
+            if (activeEngine === 'naver' && naverMap) {
+              if (naverGpsMarker) naverGpsMarker.setMap(null);
+              naverGpsMarker = new window.naver.maps.Marker({
+                position: new window.naver.maps.LatLng(lat, lng),
+                map: naverMap,
+                icon: {
+                  content: '<div style="width:14px;height:14px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 8px rgba(37,99,235,0.7);"></div>',
+                  anchor: new window.naver.maps.Point(7, 7)
+                }
+              });
+              naverMap.setCenter(new window.naver.maps.LatLng(lat, lng));
+              naverMap.setZoom(18);
+            } else {
+              if (leafletGpsMarker) lMap.removeLayer(leafletGpsMarker);
+              leafletGpsMarker = L.circleMarker([lat, lng], { radius: 7, color: '#2563EB', fillColor: '#60A5FA', fillOpacity: 0.9, weight: 3 }).addTo(lMap);
+              lMap.setView([lat, lng], 18);
+            }
+            showToast(`현위치 이동 완료 (±${Math.round(pos.coords.accuracy)}m)`);
+          },
+          () => {
+            if (activeEngine === 'naver' && naverMap) { naverMap.setCenter(new window.naver.maps.LatLng(JULPO_CENTER[0], JULPO_CENTER[1])); naverMap.setZoom(17); }
+            else lMap.setView(JULPO_CENTER, 17);
+            showToast('GPS 권한 제한으로 줄포정원 중심으로 이동했습니다.');
+          },
+          { enableHighAccuracy: true, timeout: 6000 }
+        );
+      });
+
+      document.getElementById('btn-fab-draw').addEventListener('click', () => {
+        if (document.getElementById('draw-banner').classList.contains('hidden')) openDrawingToolbar('tree');
+        else closeDrawingToolbar();
+      });
+      document.getElementById('btn-draw-close').addEventListener('click', closeDrawingToolbar);
+      document.querySelectorAll('.mode-chip').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+      document.getElementById('btn-draw-undo').addEventListener('click', () => { draftCoords.pop(); renderDraft(); });
+      document.getElementById('btn-draw-finish').addEventListener('click', () => {
+        if (currentMode === 'shrub-line') {
+          if (draftCoords.length < 2) { showToast('관목(선)은 2점 이상 필요합니다.'); return; }
+          openRegForm({ type: 'shrub-line', coords: draftCoords.slice(), lengthM: calcPolylineLength(draftCoords), areaM2: null });
+        } else if (currentMode === 'shrub-area' || currentMode === 'flower') {
+          if (draftCoords.length < 3) { showToast('면 등록은 3점 이상 필요합니다.'); return; }
+          openRegForm({ type: currentMode, coords: draftCoords.slice(), lengthM: null, areaM2: calcPolygonArea(draftCoords) });
+        }
+      });
+
+      document.getElementById('btn-zoom-in').addEventListener('click', () => {
+        if (activeEngine === 'naver' && naverMap) naverMap.setZoom(Math.min(21, naverMap.getZoom() + 1));
+        else lMap.zoomIn();
+      });
+      document.getElementById('btn-zoom-out').addEventListener('click', () => {
+        if (activeEngine === 'naver' && naverMap) naverMap.setZoom(Math.max(6, naverMap.getZoom() - 1));
+        else lMap.zoomOut();
+      });
+
+      // Bottom Nav & Status Pill
+      document.getElementById('btn-status-pill').addEventListener('click', () => openSheet('list'));
+      document.getElementById('btn-sheet-close').addEventListener('click', closeSheet);
+      document.getElementById('nav-list').addEventListener('click', () => activeSheet === 'list' ? closeSheet() : openSheet('list'));
+      document.getElementById('nav-history').addEventListener('click', () => activeSheet === 'history' ? closeSheet() : openSheet('history'));
+      document.getElementById('nav-detail').addEventListener('click', () => activeSheet === 'detail' ? closeSheet() : openSheet('detail'));
+      document.getElementById('nav-draw').addEventListener('click', () => openDrawingToolbar('tree'));
+
+      // Excel Exports
+      document.getElementById('btn-excel-quick').addEventListener('click', () => exportExcel('all'));
+      document.getElementById('btn-excel-assets').addEventListener('click', () => exportExcel('assets'));
+      document.getElementById('btn-excel-history').addEventListener('click', () => exportExcel('history'));
+
+      // History Filters
+      document.getElementById('hist-cat-all').addEventListener('click', () => {
+        histOnlyPest = false;
+        document.getElementById('hist-cat-all').className = 'px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-semibold';
+        document.getElementById('hist-cat-pest').className = 'px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 text-[11px] font-semibold';
+        renderHistory();
+      });
+      document.getElementById('hist-cat-pest').addEventListener('click', () => {
+        histOnlyPest = true;
+        document.getElementById('hist-cat-pest').className = 'px-2.5 py-1 rounded-lg bg-[#C85A17] text-white text-[11px] font-semibold';
+        document.getElementById('hist-cat-all').className = 'px-2.5 py-1 rounded-lg bg-white border border-gray-300 text-gray-700 text-[11px] font-semibold';
+        renderHistory();
+      });
+      ['hist-start', 'hist-end', 'hist-asset', 'hist-worker'].forEach((id) => document.getElementById(id).addEventListener('change', renderHistory));
+
+      // Detail Actions & Forms
+      document.getElementById('btn-det-zoom').addEventListener('click', () => { closeSheet(); zoomToAsset(selectedId); });
+      document.getElementById('btn-det-delete').addEventListener('click', () => {
+        assets = assets.filter((x) => x.id !== selectedId);
+        selectedId = null; saveState(); renderKPIs(); renderMap(); closeSheet();
+        showToast('수목 객체를 삭제했습니다.');
+      });
+
+      document.getElementById('log-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const a = assets.find((x) => x.id === selectedId);
+        if (!a) return;
+        const d = document.getElementById('log-date').value || new Date().toISOString().slice(0, 10);
+        a.logs = a.logs || [];
+        a.logs.unshift({
+          date: d, category: document.getElementById('log-category').value,
+          target: document.getElementById('log-target').value.trim(),
+          chemical: document.getElementById('log-chemical').value.trim() || '-',
+          worker: document.getElementById('log-worker').value.trim() || '담당자'
+        });
+        a.lastInspectedAt = d;
+        saveState(); renderDetail();
+        document.getElementById('log-target').value = '';
+        document.getElementById('log-chemical').value = '';
+        showToast('방제·점검 이력 저장 완료');
+      });
+
+      document.getElementById('photo-upload-input').addEventListener('change', (e) => {
+        const a = assets.find((x) => x.id === selectedId);
+        if (!a) return;
+        Array.from(e.target.files || []).forEach((file) => {
+          const r = new FileReader();
+          r.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+              const c = document.createElement('canvas'), s = Math.min(1, 800 / img.width);
+              c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+              c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+              a.photos = a.photos || [];
+              a.photos.unshift({ dataUrl: c.toDataURL('image/jpeg', 0.78), takenAt: new Date().toISOString().slice(0, 10) });
+              saveState(); renderDetail(); showToast('현장 사진 등록 완료');
+            };
+            img.src = ev.target.result;
+          };
+          r.readAsDataURL(file);
+        });
+        e.target.value = '';
+      });
+
+      document.getElementById('asset-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!pendingGeom) { showToast('먼저 지도에서 작도를 완료해 주세요.'); return; }
+        const pMap = { 'tree': 'JP-T-', 'shrub-line': 'JP-SL-', 'shrub-area': 'JP-SA-', 'flower': 'JP-F-' };
+        const id = (pMap[pendingGeom.type] || 'JP-') + String(assets.length + 1).padStart(3, '0');
+        const planted = document.getElementById('f-planted').value || new Date().toISOString().slice(0, 10);
+        const inspected = document.getElementById('f-inspected').value || planted;
+        const worker = document.getElementById('f-worker').value.trim() || '담당자';
+        const note = document.getElementById('f-note').value.trim();
+
+        const item = {
+          id, zone: document.getElementById('f-zone').value, type: pendingGeom.type,
+          nameKr: document.getElementById('f-name').value.trim(), sciName: document.getElementById('f-sci').value.trim(),
+          isNative: document.getElementById('f-native').value === 'true', health: document.getElementById('f-health').value,
+          specH: parseFloat(document.getElementById('f-h').value) || null, specB: parseFloat(document.getElementById('f-b').value) || null,
+          specR: parseFloat(document.getElementById('f-r').value) || null, specW: parseFloat(document.getElementById('f-w').value) || null,
+          potCm: parseFloat(document.getElementById('f-pot').value) || null, qty: parseInt(document.getElementById('f-qty').value, 10) || 1,
+          lengthM: pendingGeom.lengthM, areaM2: pendingGeom.areaM2, plantedAt: planted, lastInspectedAt: inspected,
+          coords: pendingGeom.coords,
+          logs: note ? [{ date: inspected, category: '점검', target: note, chemical: '-', worker }] : [],
+          photos: []
+        };
+        assets.unshift(item);
+        pendingGeom = null; saveState(); renderKPIs(); renderMap();
+        e.target.reset();
+        selectAsset(item.id, true);
+        showToast(`${item.nameKr} 등록 완료!`);
+      });
+
+      // Naver Modal
+      const naverModal = document.getElementById('naver-modal');
+      document.getElementById('btn-naver-modal').addEventListener('click', () => {
+        try {
+          const stored = localStorage.getItem(NAVER_KEY_STORAGE);
+          document.getElementById('naver-key-input').value = stored !== null ? stored : DEFAULT_NAVER_APP_KEY;
+        } catch (e) {
+          document.getElementById('naver-key-input').value = DEFAULT_NAVER_APP_KEY;
+        }
+        naverModal.classList.remove('hidden');
+      });
+      document.getElementById('btn-naver-close').addEventListener('click', () => naverModal.classList.add('hidden'));
+      document.getElementById('btn-naver-apply').addEventListener('click', () => {
+        const key = document.getElementById('naver-key-input').value.trim();
+        if (!key) { showToast('Client ID를 입력해 주세요.'); return; }
+        try { localStorage.setItem(NAVER_KEY_STORAGE, key); } catch (e) {}
+        naverModal.classList.add('hidden');
+        if (naverLoadedKey && naverLoadedKey !== key) {
+          location.reload();
+        } else {
+          initNaverMap(key);
+        }
+      });
+      document.getElementById('btn-naver-clear').addEventListener('click', () => {
+        try { localStorage.setItem(NAVER_KEY_STORAGE, ''); } catch (e) {}
+        naverModal.classList.add('hidden');
+        fallbackToLeaflet('미리보기 지도 · 관리자 네이버키 입력 시 실지도 전환', '미리보기 지도로 전환했습니다.');
+      });
+
+      // Boot
+      document.getElementById('log-date').value = new Date().toISOString().slice(0, 10);
+      loadState();
+      renderKPIs();
+      renderMap();
+
+      let savedKey = DEFAULT_NAVER_APP_KEY;
+      try {
+        const stored = localStorage.getItem(NAVER_KEY_STORAGE);
+        if (stored !== null) savedKey = stored;
+      } catch (e) {}
+      if (savedKey) initNaverMap(savedKey);
+    })();
+  </script>
+</body>
+</html>
